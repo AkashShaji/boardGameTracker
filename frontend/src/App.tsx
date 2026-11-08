@@ -1,0 +1,34 @@
+import { Link, NavLink, Route, Routes } from 'react-router';
+import Home from './pages/Home';
+import GamesPage from './pages/GamesPage';
+import GameDetail from './pages/GameDetail';
+import PlayersPage from './pages/PlayersPage';
+import PlayerDetail from './pages/PlayerDetail';
+import LogMatch from './pages/LogMatch';
+
+export default function App() {
+  return (
+    <>
+      <header className="topbar">
+        <Link to="/" className="brand">🎲 Game Tracker</Link>
+        <nav>
+          <NavLink to="/games">Games</NavLink>
+          <NavLink to="/players">Players</NavLink>
+          <Link to="/log" className="btn btn-primary btn-sm">+ Log match</Link>
+        </nav>
+      </header>
+      <main className="container">
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/games" element={<GamesPage />} />
+          <Route path="/games/:id" element={<GameDetail />} />
+          <Route path="/players" element={<PlayersPage />} />
+          <Route path="/players/:id" element={<PlayerDetail />} />
+          <Route path="/log" element={<LogMatch />} />
+          <Route path="/matches/:id/edit" element={<LogMatch />} />
+          <Route path="*" element={<p>Page not found. <Link to="/">Go home</Link></p>} />
+        </Routes>
+      </main>
+    </>
+  );
+}
