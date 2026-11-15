@@ -1,0 +1,32 @@
+[Unit]
+Description=Board Game Tracker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=boardgames
+Group=boardgames
+# Creates /var/lib/boardgametracker owned by the service user; match data lives here.
+StateDirectory=boardgametracker
+WorkingDirectory=/var/lib/boardgametracker
+ExecStart=/usr/bin/java -Xmx256m -jar /opt/boardgametracker/app.jar \
+  --server.port=3000 \
+  --app.data-dir=/var/lib/boardgametracker
+# Give in-flight writes time to finish on stop/restart.
+TimeoutStopSec=20
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+
+# Logs go to a separate journal with its own size/age caps (see journald@boardgames.conf),
+# so this app can't fill the disk or crowd out your other servers' logs.
+LogNamespace=boardgames
+
+# Light hardening: read-only system, writable only to its state dir.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

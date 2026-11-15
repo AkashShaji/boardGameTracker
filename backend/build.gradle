@@ -28,3 +28,31 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// Production build: `./gradlew bootJar` also builds the React app and bundles it into the jar,
+// so a single process serves the UI and /api on one port. Skip with -PskipFrontend.
+def frontendDir = file('../frontend')
+def npm = System.getProperty('os.name').toLowerCase().contains('windows') ? 'npm.cmd' : 'npm'
+
+tasks.register('npmInstall', Exec) {
+	workingDir frontendDir
+	commandLine npm, 'ci'
+	inputs.file(new File(frontendDir, 'package-lock.json'))
+	outputs.dir(new File(frontendDir, 'node_modules'))
+}
+
+tasks.register('buildFrontend', Exec) {
+	dependsOn 'npmInstall'
+	workingDir frontendDir
+	commandLine npm, 'run', 'build'
+	inputs.dir(new File(frontendDir, 'src'))
+	inputs.files(new File(frontendDir, 'index.html'), new File(frontendDir, 'package.json'), new File(frontendDir, 'vite.config.ts'))
+	outputs.dir(new File(frontendDir, 'dist'))
+}
+
+tasks.named('bootJar') {
+	if (!project.hasProperty('skipFrontend')) {
+		dependsOn 'buildFrontend'
+		from(new File(frontendDir, 'dist')) { into 'BOOT-INF/classes/static' }
+	}
+}

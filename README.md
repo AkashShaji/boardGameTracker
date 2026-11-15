@@ -62,3 +62,30 @@ Any game can have a score sheet (Edit game → "How is the winner decided?"):
 - Leaderboards show average and best totals from scored matches.
 
 **Built-in templates** are in `backend/src/main/java/com/boardgametracker/service/ScoreTemplates.java` (served at `GET /api/score-templates`). Wingspan is included. To add another game, add an entry there. The game form offers a template when the game's name matches it, and creating a game with that name from the log screen applies it automatically.
+
+## Run on a home server (Linux, always on)
+
+`./gradlew bootJar` builds the React app into the jar, so in production **one process serves the UI and `/api` on port 3000**. It runs under systemd as a `boardgames` user, starts on boot, and restarts if it crashes.
+
+Needs Java 17+, Node 20+, and git on the server. Then, from a clone of this repo:
+
+```bash
+./deploy/bgt install
+```
+
+It prints the phone URL, e.g. `http://boardgames.10.0.0.42.nip.io:3000` ([nip.io](https://nip.io) maps that name to `10.0.0.42`; `http://10.0.0.42:3000` works too).
+
+| Command | |
+|---|---|
+| `./deploy/bgt logs` | follow live logs (`./deploy/bgt logs --since today`, `--since "1 hour ago"`, …) |
+| `./deploy/bgt status` | service state + log disk usage |
+| `./deploy/bgt update` | `git pull`, rebuild, restart |
+| `./deploy/bgt restart` / `stop` / `start` | |
+| `./deploy/bgt backup` | copy the JSON data to `~/boardgametracker-backups/<timestamp>` |
+| `./deploy/bgt url` | print the phone URL |
+
+- **Data** lives in `/var/lib/boardgametracker`. On first install, the repo's `data/*.json` is copied there.
+- **Logs** go to their own journald namespace (`boardgames`), capped at 200 MB and 30 days (`deploy/journald@boardgames.conf`). Older entries are deleted automatically, and your other servers' logs aren't touched.
+- **Firewall**: if `ufw` is active, install opens port 3000 to private LAN ranges only.
+- **Port or memory**: edit `deploy/boardgametracker.service` (`--server.port`, `-Xmx256m`), then run `./deploy/bgt install` again.
+- **Phone can't connect?** Give the server a fixed IP (a DHCP reservation in your router), or the nip.io URL will change. Some routers block DNS names that resolve to private IPs ("DNS rebinding protection"); if the nip.io name doesn't load but the bare IP does, use the IP or whitelist `nip.io` in the router.

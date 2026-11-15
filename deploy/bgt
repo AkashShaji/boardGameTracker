@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Board Game Tracker helper. Run from the repo root on the Linux server.
+#   ./deploy/bgt install   first-time setup (needs sudo): user, service, log limits, firewall
+#   ./deploy/bgt update    git pull, rebuild, restart
+#   ./deploy/bgt logs      follow live logs (Ctrl+C to stop); extra args go to journalctl, e.g. logs --since today
+#   ./deploy/bgt status | restart | stop | start
+#   ./deploy/bgt backup    copy the JSON data to ~/boardgametracker-backups/<timestamp>
+set -euo pipefail
+
+SERVICE=boardgametracker
+NAMESPACE=boardgames
+PORT=3000
+APP_DIR=/opt/boardgametracker
+DATA_DIR=/var/lib/boardgametracker
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+
+build() {
+  (cd "$REPO/backend" && ./gradlew --quiet bootJar)
+  sudo install -D -m 644 "$(ls "$REPO"/backend/build/libs/*-SNAPSHOT.jar | grep -v plain | head -1)" "$APP_DIR/app.jar"
+}
+
+lan_ip() { hostname -I | awk '{print $1}'; }
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  install)
+    command -v java >/dev/null || { echo "Install Java 17+ first (e.g. sudo apt install openjdk-17-jre-headless)"; exit 1; }
+    command -v npm  >/dev/null || { echo "Install Node.js 20+ first (needed to build the UI)"; exit 1; }
+    id boardgames &>/dev/null || sudo useradd --system --no-create-home --shell /usr/sbin/nologin boardgames
+    build
+    sudo install -m 644 "$REPO/deploy/journald@boardgames.conf" /etc/systemd/journald@boardgames.conf
+    sudo install -m 644 "$REPO/deploy/boardgametracker.service" /etc/systemd/system/$SERVICE.service
+    # Bring over existing data from the repo's data/ folder, without overwriting live data.
+    sudo mkdir -p "$DATA_DIR"
+    if [ -d "$REPO/data" ] && [ -z "$(sudo ls -A "$DATA_DIR")" ]; then
+      sudo cp "$REPO"/data/*.json "$DATA_DIR"/ 2>/dev/null || true
+    fi
+    sudo chown -R boardgames:boardgames "$DATA_DIR"
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now $SERVICE
+    if command -v ufw >/dev/null && sudo ufw status | grep -q "Status: active"; then
+      sudo ufw allow from 10.0.0.0/8 to any port $PORT proto tcp comment 'Board Game Tracker (LAN)'
+      sudo ufw allow from 192.168.0.0/16 to any port $PORT proto tcp comment 'Board Game Tracker (LAN)'
+    fi
+    ip=$(lan_ip)
+    echo; echo "Running. Open on your phone: http://boardgames.$ip.nip.io:$PORT  (or http://$ip:$PORT)"
+    ;;
+  update)
+    git -C "$REPO" pull --ff-only
+    build
+    sudo systemctl restart $SERVICE
+    echo "Updated and restarted."
+    ;;
+  logs)    journalctl --namespace=$NAMESPACE -u $SERVICE -f -n 100 "$@" ;;
+  status)  systemctl status $SERVICE --no-pager; echo; journalctl --namespace=$NAMESPACE --disk-usage ;;
+  restart|stop|start) sudo systemctl "$cmd" $SERVICE ;;
+  backup)
+    dest="$HOME/boardgametracker-backups/$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$dest" && sudo cp "$DATA_DIR"/*.json "$dest"/ && sudo chown -R "$USER" "$dest"
+    echo "Backed up to $dest"
+    ;;
+  url)     ip=$(lan_ip); echo "http://boardgames.$ip.nip.io:$PORT" ;;
+  *)       sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac
