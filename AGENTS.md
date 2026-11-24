@@ -1,0 +1,41 @@
+# AGENTS.md
+
+Notes for AI coding agents working in this repo. Read `README.md` first for the stack, how to run it, the data model, the API, score sheets and deployment. This file covers what the README doesn't: workflow, gotchas and conventions.
+
+## Environment
+
+- The repo lives on Windows (`C:\Users\Akash\wsl\boardGameTracker`). WSL sees it as `/mnt/c/Users/Akash/wsl/boardGameTracker`.
+- `.claude/launch.json` defines two dev servers, `backend` (Spring Boot on 8080) and `frontend` (Vite on 5173, proxying `/api` to 8080). Start both. The backend takes several seconds to boot, so `/api` calls made before it's up return 500 through the Vite proxy. Reload once it's running. Those errors aren't a bug.
+- Frontend typecheck: `cd frontend && npx tsc --noEmit`. The production build is `npm run build`. There's no frontend test suite.
+- Backend tests: `cd backend && ./gradlew test`.
+
+## Local data: back it up before testing
+
+- `data/` (gitignored) holds the owner's real local data: players, games and matches as JSON. It isn't throwaway seed data.
+- Before any browser test that creates players, games or matches, copy `data/` somewhere temporary. Afterwards, **stop the backend first**, then restore the copy. The backend keeps data in memory and rewrites the files on every change, so restoring while it runs gets overwritten.
+- The owner may be using the browser pane at the same time as you. If tool output says they clicked or typed in the page, take a screenshot before acting so you don't undo their changes.
+
+## Git and deploy
+
+- `main` is the default branch and tracks `origin` (`git@github.com:AkashShaji/boardGameTracker.git`). Work on a feature branch and fast-forward `main` when the owner asks.
+- **Pushing** needs the owner. `.git/config` sets `core.sshCommand` to a key inside WSL (`/home/akash/.ssh/id_ed25519_github`), so a push from Windows Git Bash fails with "Host key verification failed". A push through `wsl.exe` hangs with no output, most likely on a passphrase prompt. Ask the owner to run `git push origin main` in a WSL terminal.
+- Warnings that LF will be replaced by CRLF are harmless (Windows `core.autocrlf`). `.gitattributes` keeps `deploy/` files LF on purpose, because they run on Linux.
+- **The home server doesn't auto-deploy.** After a push, the owner runs `./deploy/bgt update` on the server: git pull, rebuild the jar with the UI bundled in, then restart. Live data is in `/var/lib/boardgametracker` on the server and isn't touched by an update.
+
+## Frontend conventions
+
+- Keep dependencies minimal: React 19, react-router 7 and TanStack Query only. Animations are CSS keyframes, and the confetti is a small hand-written `<canvas>` in `WinnerReveal.tsx`. Don't add animation or UI libraries.
+- Colors come from CSS variables on `:root` in `frontend/src/styles.css`, with a dark-mode set under `prefers-color-scheme: dark`. `--win` and `--win-soft` are the gold "winner" colors. Use the tokens, not hard-coded colors.
+- It's used mostly on phones at the table. Check layouts at 320px, 375px and ~460px as well as desktop. `.hide-narrow` hides content at 520px and below. The top bar shows "+ Log" under 520px and only the 🎲 under 400px.
+- Respect `prefers-reduced-motion`. The reveal skips straight to the result, and CSS animations are disabled under that query.
+- `localStorage` is only for per-device conveniences, wrapped in try/catch. The one key so far is `bgt.hideTotals`.
+
+## Winner reveal (Log match page)
+
+Applies to games whose winner comes from scores (`winCondition` is not `MANUAL` and there are score categories):
+
+- `frontend/src/pages/LogMatch.tsx`: by default the running totals and the 👑 are hidden while scores are entered (`hideTotals`; the preference is remembered and turned off when editing a match). The submit button becomes "Reveal winner 🥁" and opens the overlay instead of saving. Closing the overlay shows the totals again.
+- `frontend/src/components/WinnerReveal.tsx`: the overlay. It counts down from last place to first, plays a drumroll, then shows the winner with a count-up total and confetti. A tie gets its own card, with buttons to settle the tiebreaker or save as a shared win. Tap, Enter or Space skips ahead, and Esc closes.
+- `frontend/src/reveal.ts`: pure helpers. `rank()` groups players by total with competition ranking (a tie for 2nd means the next player is 4th). `story()` builds up to two lines from earlier matches of the same game, in priority order: new record, first win or debut win, win streak, snapped streak, winning margin.
+- `ScoreGrid` takes `hideTotals` to mask totals and remove the winner highlight.
+- Known gaps: games with manually picked winners get no reveal. If a tiebreaker is settled and the totals are hidden and revealed again, the overlay still shows a tie, and its save button saves a shared win.
