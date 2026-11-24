@@ -4,6 +4,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api } from '../api';
 import { joinNames, nowForInput } from '../format';
 import ScoreGrid, { type ScoreInputs } from '../components/ScoreGrid';
+import WinnerReveal from '../components/WinnerReveal';
+import { rank, story } from '../reveal';
 import { categories, decidesWinners, formatScore, hasScores, leaders } from '../scoring';
 import type { MatchRequest } from '../types';
 
@@ -15,6 +17,23 @@ interface Seat {
 const parse = (s: string | undefined) => {
   const n = Number(s);
   return s === undefined || s.trim() === '' || !Number.isFinite(n) ? 0 : n;
+};
+
+/** Remembered per device: whether running totals stay hidden until the reveal (on unless turned off). */
+const HIDE_KEY = 'bgt.hideTotals';
+const readHidePref = () => {
+  try {
+    return localStorage.getItem(HIDE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
+const writeHidePref = (hide: boolean) => {
+  try {
+    localStorage.setItem(HIDE_KEY, hide ? '1' : '0');
+  } catch {
+    /* storage unavailable: preference just isn't remembered */
+  }
 };
 
 /** Log a new match (/log?game=ID) or edit an existing one (/matches/:id/edit). */
@@ -37,6 +56,9 @@ export default function LogMatch() {
   const [newPlayer, setNewPlayer] = useState('');
   const [newGame, setNewGame] = useState('');
   const [loaded, setLoaded] = useState(!editing);
+  /** Keep totals and the crown hidden while scoring, so the result lands at the reveal. Off when editing. */
+  const [hideTotals, setHideTotals] = useState(() => !editing && readHidePref());
+  const [revealOpen, setRevealOpen] = useState(false);
 
   const games = useQuery({ queryKey: ['games', 'all'], queryFn: () => api.games(true) });
   const players = useQuery({ queryKey: ['players', 'all'], queryFn: () => api.players(true) });
@@ -45,6 +67,12 @@ export default function LogMatch() {
     queryKey: ['match', matchId],
     queryFn: () => api.match(matchId!),
     enabled: editing,
+  });
+  // Past matches of this game, for the reveal's "new record" / "3 in a row" lines.
+  const history = useQuery({
+    queryKey: ['matches', 'game', gameId, ''],
+    queryFn: () => api.gameMatches(gameId),
+    enabled: Boolean(gameId),
   });
 
   // Prefill the form once when editing (needs the game to know its score sheet).
@@ -165,21 +193,58 @@ export default function LogMatch() {
   const canSave =
     Boolean(gameId) && seats.length > 0 && !countProblem && !save.isPending && (!autoWinners || anyScore);
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  // Totals are secret until the reveal (only for games that score themselves).
+  const secret = autoWinners && hideTotals;
+  const places = autoWinners && anyScore && game ? rank(game, totals) : [];
+  const storyLines =
+    revealOpen && game && history.data && places.length > 0 && places[0].playerIds.length === 1
+      ? story({
+          game,
+          history: history.data,
+          playedAt,
+          editingId: matchId,
+          standings: totals,
+          winnerId: places[0].playerIds[0],
+          nameOf,
+        })
+      : [];
+
+  const setHide = (hide: boolean) => {
+    setHideTotals(hide);
+    writeHidePref(hide);
+  };
+
+  /** Saves the match; `winnersOverride` saves a revealed tie as a shared win. */
+  const saveMatch = (winnersOverride?: string[]) => {
     if (!canSave) return;
     const withScores = showGrid && anyScore;
+    const finalWinners = winnersOverride ?? winnerIds;
     save.mutate({
       playedAt: playedAt || null,
       notes: notes.trim() || null,
       participants: seats.map((s) => ({
         playerId: s.playerId,
-        winner: winnerIds.includes(s.playerId),
+        winner: finalWinners.includes(s.playerId),
         stats: withScores
           ? Object.fromEntries(cats.map((c) => [c.key, parse(scores[s.playerId]?.[c.key])]))
           : {},
       })),
     });
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!canSave) return;
+    if (secret) {
+      save.reset();
+      setRevealOpen(true);
+    } else saveMatch();
+  };
+
+  /** Leaving the reveal shows the totals (and the tiebreaker picker, on a tie). */
+  const closeReveal = () => {
+    setRevealOpen(false);
+    setHideTotals(false);
   };
 
   const submitNewPlayer = () => newPlayer.trim() && addPlayer.mutate(newPlayer.trim());
@@ -265,12 +330,16 @@ export default function LogMatch() {
                 }
                 totals={Object.fromEntries(totals.map((t) => [t.playerId, t.total]))}
                 winners={autoWinners ? winnerIds : seats.filter((s) => s.winner).map((s) => s.playerId)}
+                hideTotals={secret}
               />
               {autoWinners && !anyScore && <p className="muted small">Enter scores to find the winner.</p>}
-              {autoWinners && anyScore && !tied && (
+              {secret && anyScore && (
+                <p className="muted small">🤫 Totals are hidden. Tap <strong>Reveal winner</strong> when everyone's scored.</p>
+              )}
+              {!secret && autoWinners && anyScore && !tied && (
                 <p className="small"><strong>{nameOf(top[0])}</strong> wins with {formatScore(best)}.</p>
               )}
-              {tied && (
+              {!secret && tied && (
                 <div className="tiebreak">
                   <p className="small">
                     <strong>Tie at {formatScore(best)}</strong> between {joinNames(top.map(nameOf))}.
@@ -294,9 +363,16 @@ export default function LogMatch() {
               )}
             </>
           )}
-          <button type="button" className="link-button small" onClick={() => setSkipScores(true)}>
-            No scores? Pick winners by hand instead
-          </button>
+          <div className="score-actions">
+            {autoWinners && (
+              <button type="button" className="link-button small" onClick={() => setHide(!hideTotals)}>
+                {hideTotals ? 'Show running totals' : '🙈 Hide totals until the reveal'}
+              </button>
+            )}
+            <button type="button" className="link-button small" onClick={() => setSkipScores(true)}>
+              No scores? Pick winners by hand instead
+            </button>
+          </div>
         </section>
       )}
 
@@ -345,7 +421,7 @@ export default function LogMatch() {
       {save.error && <p className="error">{save.error.message}</p>}
       <div className="form-actions sticky-actions">
         <button className="btn btn-primary btn-block" disabled={!canSave}>
-          {save.isPending ? 'Saving…' : editing ? 'Save changes' : 'Save match'}
+          {secret ? 'Reveal winner 🥁' : save.isPending ? 'Saving…' : editing ? 'Save changes' : 'Save match'}
         </button>
         {editing && (
           <button
@@ -357,6 +433,20 @@ export default function LogMatch() {
           </button>
         )}
       </div>
+
+      {revealOpen && game && places.length > 0 && (
+        <WinnerReveal
+          gameName={game.name}
+          places={places}
+          nameOf={nameOf}
+          story={storyLines}
+          tiebreaker={game.tiebreaker}
+          saving={save.isPending}
+          error={save.error?.message ?? null}
+          onSave={() => saveMatch(places[0].playerIds)}
+          onClose={closeReveal}
+        />
+      )}
     </form>
   );
 }

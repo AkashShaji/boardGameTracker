@@ -10,11 +10,15 @@ export default function App() {
   return (
     <>
       <header className="topbar">
-        <Link to="/" className="brand">🎲 Game Tracker</Link>
+        <Link to="/" className="brand" aria-label="Game Tracker home">
+          🎲<span className="brand-text"> Game Tracker</span>
+        </Link>
         <nav>
           <NavLink to="/games">Games</NavLink>
           <NavLink to="/players">Players</NavLink>
-          <Link to="/log" className="btn btn-primary btn-sm">+ Log match</Link>
+          <Link to="/log" className="btn btn-primary btn-sm" aria-label="Log a match">
+            + Log<span className="hide-narrow">&nbsp;match</span>
+          </Link>
         </nav>
       </header>
       <main className="container">

@@ -14,11 +14,23 @@ interface Props {
   onChange?: (playerId: string, key: string, value: string) => void;
   /** Read-only values (saved match stats). */
   readValues?: Record<string, Record<string, unknown>>;
+  /** Keep the result secret until the reveal: no crown, no highlight, totals masked. */
+  hideTotals?: boolean;
 }
 
 /** Score pad: categories down the side, one column per player, live Total row, crown on the winner. */
-export default function ScoreGrid({ categories, players, totals, winners, values, onChange, readValues }: Props) {
+export default function ScoreGrid({
+  categories,
+  players,
+  totals,
+  winners: shownWinners,
+  values,
+  onChange,
+  readValues,
+  hideTotals,
+}: Props) {
   const editable = !!onChange;
+  const winners = hideTotals ? [] : shownWinners;
   return (
     <div className="score-wrap">
       <table className="score-grid">
@@ -61,7 +73,11 @@ export default function ScoreGrid({ categories, players, totals, winners, values
             <th scope="row">Total</th>
             {players.map((p) => (
               <td key={p.id} className={winners.includes(p.id) ? 'win-col' : ''}>
-                {formatScore(totals[p.id] ?? 0)}
+                {hideTotals ? (
+                  <span className="masked-total" aria-label="hidden until the reveal">?</span>
+                ) : (
+                  formatScore(totals[p.id] ?? 0)
+                )}
               </td>
             ))}
           </tr>
