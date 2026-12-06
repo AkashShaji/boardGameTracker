@@ -18,7 +18,12 @@ Notes for AI coding agents working in this repo. Read `README.md` first for the 
 ## Git and deploy
 
 - `main` is the default branch and tracks `origin` (`git@github.com:AkashShaji/boardGameTracker.git`). Work on a feature branch and fast-forward `main` when the owner asks.
-- **Pushing** needs the owner. `.git/config` sets `core.sshCommand` to a key inside WSL (`/home/akash/.ssh/id_ed25519_github`), so a push from Windows Git Bash fails with "Host key verification failed". A push through `wsl.exe` hangs with no output, most likely on a passphrase prompt. Ask the owner to run `git push origin main` in a WSL terminal.
+- **Pushing** has to go through WSL. `.git/config` sets `core.sshCommand` to a key inside WSL (`/home/akash/.ssh/id_ed25519_github`), so a push from Windows Git Bash fails with "Host key verification failed". A plain push through `wsl.exe` can hang with no output on a passphrase prompt, so force SSH into non-interactive mode. Then it either pushes or fails fast:
+  ```bash
+  MSYS_NO_PATHCONV=1 timeout 60 wsl.exe -e env GIT_SSH_COMMAND="ssh -i /home/akash/.ssh/id_ed25519_github -o UserKnownHostsFile=/home/akash/.ssh/known_hosts -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15" git -C /mnt/c/Users/Akash/wsl/boardGameTracker push origin main
+  ```
+  If it fails (for example, the key is locked), ask the owner to run `git push origin main` in a WSL terminal.
+- There are no tags, version bumps or changelog. A "release" means pushing `main`, then deploying on the server (below).
 - Warnings that LF will be replaced by CRLF are harmless (Windows `core.autocrlf`). `.gitattributes` keeps `deploy/` files LF on purpose, because they run on Linux.
 - **The home server doesn't auto-deploy.** After a push, the owner runs `./deploy/bgt update` on the server: git pull, rebuild the jar with the UI bundled in, then restart. Live data is in `/var/lib/boardgametracker` on the server and isn't touched by an update.
 
