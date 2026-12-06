@@ -28,8 +28,9 @@ export default function App() {
           <Route path="/games/:id" element={<GameDetail />} />
           <Route path="/players" element={<PlayersPage />} />
           <Route path="/players/:id" element={<PlayerDetail />} />
-          <Route path="/log" element={<LogMatch />} />
-          <Route path="/matches/:id/edit" element={<LogMatch />} />
+          {/* Distinct keys so going from /log to an edit (e.g. from the reveal) remounts and loads the match. */}
+          <Route path="/log" element={<LogMatch key="new" />} />
+          <Route path="/matches/:id/edit" element={<LogMatch key="edit" />} />
           <Route path="*" element={<p>Page not found. <Link to="/">Go home</Link></p>} />
         </Routes>
       </main>

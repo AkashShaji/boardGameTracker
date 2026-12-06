@@ -5,13 +5,21 @@ import { api } from '../api';
 import { joinNames, nowForInput } from '../format';
 import ScoreGrid, { type ScoreInputs } from '../components/ScoreGrid';
 import WinnerReveal from '../components/WinnerReveal';
-import { rank, story } from '../reveal';
+import { rank, story, type Place } from '../reveal';
 import { categories, decidesWinners, formatScore, hasScores, leaders } from '../scoring';
-import type { MatchRequest } from '../types';
+import type { Match, MatchRequest } from '../types';
 
 interface Seat {
   playerId: string;
   winner: boolean;
+}
+
+interface RevealState {
+  match: Match;
+  places: Place[];
+  story: string[];
+  /** The saved request, so a tiebreaker pick can re-save with different winners. */
+  body: MatchRequest;
 }
 
 const parse = (s: string | undefined) => {
@@ -58,7 +66,8 @@ export default function LogMatch() {
   const [loaded, setLoaded] = useState(!editing);
   /** Keep totals and the crown hidden while scoring, so the result lands at the reveal. Off when editing. */
   const [hideTotals, setHideTotals] = useState(() => !editing && readHidePref());
-  const [revealOpen, setRevealOpen] = useState(false);
+  /** Set once a "Reveal winner" save succeeds: the overlay plays from this frozen snapshot. */
+  const [reveal, setReveal] = useState<RevealState | null>(null);
 
   const games = useQuery({ queryKey: ['games', 'all'], queryFn: () => api.games(true) });
   const players = useQuery({ queryKey: ['players', 'all'], queryFn: () => api.players(true) });
@@ -127,9 +136,14 @@ export default function LogMatch() {
   const save = useMutation({
     mutationFn: (body: MatchRequest) =>
       editing ? api.updateMatch(matchId!, body) : api.logMatch(gameId, body),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+  /** Re-saves the revealed match with the tiebreaker's winner(s). */
+  const settle = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: MatchRequest }) => api.updateMatch(id, body),
     onSuccess: (m) => {
       qc.invalidateQueries();
-      navigate(`/games/${m.gameId}`);
+      setReveal((r) => (r ? { ...r, match: m } : r));
     },
   });
   const remove = useMutation({
@@ -195,56 +209,63 @@ export default function LogMatch() {
 
   // Totals are secret until the reveal (only for games that score themselves).
   const secret = autoWinners && hideTotals;
-  const places = autoWinners && anyScore && game ? rank(game, totals) : [];
-  const storyLines =
-    revealOpen && game && history.data && places.length > 0 && places[0].playerIds.length === 1
-      ? story({
-          game,
-          history: history.data,
-          playedAt,
-          editingId: matchId,
-          standings: totals,
-          winnerId: places[0].playerIds[0],
-          nameOf,
-        })
-      : [];
-
   const setHide = (hide: boolean) => {
     setHideTotals(hide);
     writeHidePref(hide);
   };
 
-  /** Saves the match; `winnersOverride` saves a revealed tie as a shared win. */
-  const saveMatch = (winnersOverride?: string[]) => {
-    if (!canSave) return;
-    const withScores = showGrid && anyScore;
-    const finalWinners = winnersOverride ?? winnerIds;
-    save.mutate({
-      playedAt: playedAt || null,
-      notes: notes.trim() || null,
-      participants: seats.map((s) => ({
-        playerId: s.playerId,
-        winner: finalWinners.includes(s.playerId),
-        stats: withScores
-          ? Object.fromEntries(cats.map((c) => [c.key, parse(scores[s.playerId]?.[c.key])]))
-          : {},
-      })),
-    });
+  const withScores = showGrid && anyScore;
+  const body: MatchRequest = {
+    playedAt: playedAt || null,
+    notes: notes.trim() || null,
+    participants: seats.map((s) => ({
+      playerId: s.playerId,
+      winner: winnerIds.includes(s.playerId),
+      stats: withScores
+        ? Object.fromEntries(cats.map((c) => [c.key, parse(scores[s.playerId]?.[c.key])]))
+        : {},
+    })),
   };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!canSave) return;
-    if (secret) {
-      save.reset();
-      setRevealOpen(true);
-    } else saveMatch();
+    if (!secret || !game) {
+      save.mutate(body, { onSuccess: (m) => navigate(`/games/${m.gameId}`) });
+      return;
+    }
+    // Reveal mode: save first (so closing the app mid-reveal loses nothing), then play the reveal.
+    // The story is worked out now, from history that doesn't include this match yet.
+    const places = rank(game, totals);
+    const lines =
+      history.data && places[0].playerIds.length === 1
+        ? story({
+            game,
+            history: history.data,
+            playedAt,
+            editingId: matchId,
+            standings: totals,
+            winnerId: places[0].playerIds[0],
+            nameOf,
+          })
+        : [];
+    save.mutate(body, { onSuccess: (m) => setReveal({ match: m, places, story: lines, body }) });
   };
 
-  /** Leaving the reveal shows the totals (and the tiebreaker picker, on a tie). */
-  const closeReveal = () => {
-    setRevealOpen(false);
-    setHideTotals(false);
+  /** Tiebreaker picked in the reveal (or "keep it a tie"): re-save with these winners. */
+  const pickWinners = (ids: string[]) => {
+    if (!reveal) return;
+    const next = {
+      ...reveal.body,
+      participants: reveal.body.participants.map((p) => ({ ...p, winner: ids.includes(p.playerId) })),
+    };
+    setReveal({ ...reveal, body: next });
+    settle.mutate({ id: reveal.match.id, body: next });
+  };
+
+  const leaveReveal = (to: string) => {
+    setReveal(null);
+    navigate(to);
   };
 
   const submitNewPlayer = () => newPlayer.trim() && addPlayer.mutate(newPlayer.trim());
@@ -334,7 +355,7 @@ export default function LogMatch() {
               />
               {autoWinners && !anyScore && <p className="muted small">Enter scores to find the winner.</p>}
               {secret && anyScore && (
-                <p className="muted small">🤫 Totals are hidden. Tap <strong>Reveal winner</strong> when everyone's scored.</p>
+                <p className="muted small">🤫 Totals are hidden. Tap <strong>Save &amp; reveal winner</strong> when everyone's scored.</p>
               )}
               {!secret && autoWinners && anyScore && !tied && (
                 <p className="small"><strong>{nameOf(top[0])}</strong> wins with {formatScore(best)}.</p>
@@ -421,7 +442,7 @@ export default function LogMatch() {
       {save.error && <p className="error">{save.error.message}</p>}
       <div className="form-actions sticky-actions">
         <button className="btn btn-primary btn-block" disabled={!canSave}>
-          {secret ? 'Reveal winner 🥁' : save.isPending ? 'Saving…' : editing ? 'Save changes' : 'Save match'}
+          {save.isPending ? 'Saving…' : secret ? 'Save & reveal winner 🥁' : editing ? 'Save changes' : 'Save match'}
         </button>
         {editing && (
           <button
@@ -434,17 +455,20 @@ export default function LogMatch() {
         )}
       </div>
 
-      {revealOpen && game && places.length > 0 && (
+      {reveal && game && (
         <WinnerReveal
           gameName={game.name}
-          places={places}
+          places={reveal.places}
           nameOf={nameOf}
-          story={storyLines}
+          story={reveal.story}
+          lowestWins={game.winCondition === 'LOWEST_SCORE'}
           tiebreaker={game.tiebreaker}
-          saving={save.isPending}
-          error={save.error?.message ?? null}
-          onSave={() => saveMatch(places[0].playerIds)}
-          onClose={closeReveal}
+          winners={reveal.match.participants.filter((p) => p.winner).map((p) => p.playerId)}
+          onPickWinners={pickWinners}
+          updating={settle.isPending}
+          error={settle.error?.message ?? null}
+          onDone={() => leaveReveal(`/games/${reveal.match.gameId}`)}
+          onEdit={() => leaveReveal(`/matches/${reveal.match.id}/edit`)}
         />
       )}
     </form>
